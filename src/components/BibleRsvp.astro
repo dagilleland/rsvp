@@ -72,7 +72,6 @@ const firstVerse = book.chapters[firstChapter][0];
     <button data-replay type="button">Replay verse</button>
     <button data-previous-verse type="button" disabled>Previous verse</button>
     <button data-next-verse type="button">Next verse</button>
-    <button data-next type="button" hidden>Next chapter</button>
   </div>
   <div class="logos">
     <label>
@@ -116,7 +115,7 @@ const firstVerse = book.chapters[firstChapter][0];
           <p>Press <kbd>Esc</kbd> to close settings. Click the reader’s word display to focus it.</p>
           <dl class="shortcuts">
             <dt><kbd>?</kbd></dt><dd>Open keyboard shortcuts</dd>
-            <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
+            <dt><kbd>Space</kbd></dt><dd>Play, pause, or start the next chapter or book</dd>
             <dt><kbd>←</kbd></dt><dd>Previous word</dd>
             <dt><kbd>→</kbd></dt><dd>Next word</dd>
             <dt><kbd>↑</kbd></dt><dd>Previous verse</dd>
@@ -174,7 +173,6 @@ const firstVerse = book.chapters[firstChapter][0];
       const replayButton = this.querySelector<HTMLButtonElement>('[data-replay]')!;
       const previousVerse = this.querySelector<HTMLButtonElement>('[data-previous-verse]')!;
       const nextVerse = this.querySelector<HTMLButtonElement>('[data-next-verse]')!;
-      const nextButton = this.querySelector<HTMLButtonElement>('[data-next]')!;
       const logos = this.querySelector<HTMLAnchorElement>('[data-logos]')!;
       const logosWeb = this.querySelector<HTMLAnchorElement>('[data-logos-web]')!;
       const useWeb = this.querySelector<HTMLInputElement>('[data-use-web]')!;
@@ -190,6 +188,13 @@ const firstVerse = book.chapters[firstChapter][0];
       let playing = false;
       let finished = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
+
+      function nextPassage() {
+        const nextChapter = chapter.options[chapter.selectedIndex + 1];
+        if (nextChapter) return { label: `Chapter ${nextChapter.value} >`, newBook: false };
+        const nextBook = bookSelect.options[bookSelect.selectedIndex + 1];
+        if (nextBook) return { label: `${nextBook.text} 1 >`, newBook: true };
+      }
 
       function render() {
         const current = words[position];
@@ -217,11 +222,11 @@ const firstVerse = book.chapters[firstChapter][0];
           logos.href = `logosref:Bible.${passage}`;
           logosWeb.href = `https://ref.ly/${passage}`;
         }
-        playButton.textContent = playing ? 'Pause' : 'Play';
-        playButton.disabled = finished;
+        const next = finished ? nextPassage() : undefined;
+        playButton.textContent = finished ? (next?.label ?? 'End of Bible') : playing ? 'Pause' : 'Play';
+        playButton.disabled = finished && !next;
         previousVerse.disabled = startVerse.selectedIndex === 0;
         nextVerse.disabled = startVerse.selectedIndex === startVerse.options.length - 1;
-        nextButton.hidden = !finished || chapter.selectedIndex === chapter.options.length - 1;
       }
 
       function pause() {
@@ -306,7 +311,7 @@ const firstVerse = book.chapters[firstChapter][0];
         status.textContent = `Loading ${selected.text}…`;
         status.hidden = false;
         const controls = [bookSelect, chapter, startVerse, playButton, replayButton,
-          previousVerse, nextVerse, nextButton];
+          previousVerse, nextVerse];
         for (const control of controls) control.disabled = true;
         fullVerse.inert = true;
         try {
@@ -326,9 +331,11 @@ const firstVerse = book.chapters[firstChapter][0];
           }
           savePassage();
           status.hidden = true;
+          return true;
         } catch {
           bookSelect.value = book.id;
           status.textContent = `Could not load ${selected.text}. Please try again.`;
+          return false;
         } finally {
           for (const control of controls) control.disabled = false;
           fullVerse.inert = false;
@@ -359,9 +366,21 @@ const firstVerse = book.chapters[firstChapter][0];
         rate.value = speed.value;
         saveSetting(speedKey, speed.value);
       }, options);
-      function togglePlayback() {
-        if (playing) pause();
-        else if (!finished) play();
+      async function togglePlayback() {
+        if (playing) return pause();
+        if (finished) {
+          const next = nextPassage();
+          if (!next) return;
+          if (next.newBook) {
+            bookSelect.selectedIndex += 1;
+            const loaded = await loadBook();
+            playButton.focus({ preventScroll: true });
+            if (!loaded || dialog.open) return;
+          } else {
+            moveChapter(1);
+          }
+        }
+        play();
       }
 
       function seekWord(index: number) {
@@ -401,6 +420,16 @@ const firstVerse = book.chapters[firstChapter][0];
         for (const item of sections) item.setAttribute('aria-current', String(item.dataset.section === name));
         for (const panel of panels) panel.hidden = panel.dataset.panel !== name;
       }
+      const mobile = window.matchMedia('(max-width: 48rem), (pointer: coarse) and (max-height: 32rem)');
+      const shortcuts = dialog.querySelector<HTMLButtonElement>('[data-section="shortcuts"]')!;
+      function updateShortcutVisibility() {
+        shortcuts.hidden = mobile.matches;
+        if (shortcuts.hidden && shortcuts.getAttribute('aria-current') === 'true') {
+          selectSection('general');
+        }
+      }
+      updateShortcutVisibility();
+      mobile.addEventListener('change', updateShortcutVisibility, options);
       settingsButton.addEventListener('click', openSettings, options);
       for (const section of sections) {
         section.addEventListener('click', () => selectSection(section.dataset.section!), options);
@@ -417,7 +446,7 @@ const firstVerse = book.chapters[firstChapter][0];
               target !== playButton && !fullVerse.contains(target)) return;
         }
 
-        if (event.key === '?' && !event.ctrlKey) {
+        if (event.key === '?' && !event.ctrlKey && !shortcuts.hidden) {
           event.preventDefault();
           selectSection('shortcuts');
           openSettings();
@@ -455,10 +484,6 @@ const firstVerse = book.chapters[firstChapter][0];
         position = verseStarts.get(words[position].verse.number)!;
         savePassage();
         play();
-      }, options);
-      nextButton.addEventListener('click', () => {
-        moveChapter(1);
-        playButton.focus();
       }, options);
       function updateLogosTarget() {
         logos.hidden = useWeb.checked;
@@ -652,7 +677,7 @@ const firstVerse = book.chapters[firstChapter][0];
   }
   [data-full-verse] { line-height: 1.6; margin-bottom: 0; }
   @media (max-width: 48rem), (pointer: coarse) and (max-height: 32rem) {
-    .logos label, .logos a, [data-previous-verse], [data-next-verse], [data-next] {
+    .logos label, .logos a, [data-previous-verse], [data-next-verse] {
       display: none;
     }
     bible-rsvp {
