@@ -652,21 +652,31 @@ const firstVerse = book.chapters[firstChapter][0];
   }
   [data-full-verse] { line-height: 1.6; margin-bottom: 0; }
   @media (max-width: 48rem), (pointer: coarse) and (max-height: 32rem) {
-    .logos, [data-previous-verse], [data-next-verse], [data-next] {
+    .logos label, .logos a, [data-previous-verse], [data-next-verse], [data-next] {
       display: none;
     }
-    .settings {
+    bible-rsvp {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: minmax(0, 1fr) 4.5rem 4rem;
+      column-gap: 0.5rem;
     }
-    .settings label:first-child, .settings label:last-child {
-      grid-column: 1 / -1;
-    }
+    .settings, .logos { display: contents; }
+    .settings label, .settings select, [data-speed] { min-width: 0; }
+    .settings select { padding-inline: 0.25rem; }
     .settings label:last-child {
+      grid-area: 2 / 1 / 3 / -1;
+      margin: 0.8rem 3rem 0 0;
       grid-template-columns: auto 1fr;
       column-gap: 0.5rem;
     }
-    [data-speed] { grid-column: 1 / -1; }
+    [data-speed] { height: 2.5rem; margin: 0; }
+    [data-settings] {
+      grid-area: 2 / 3;
+      align-self: end;
+    }
+    [data-speed], [data-status], .display, .actions, [data-full-verse] {
+      grid-column: 1 / -1;
+    }
     .actions button { flex: 1; min-height: 2.75rem; }
   }
   [data-full-verse] :global(button) {
