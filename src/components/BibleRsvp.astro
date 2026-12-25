@@ -1,0 +1,241 @@
+---
+interface Verse {
+  number: number;
+  text: string;
+}
+
+interface Props {
+  book: {
+    id: string;
+    name: string;
+    logos: string;
+    chapters: Record<string, Verse[]>;
+  };
+}
+
+const { book } = Astro.props;
+const chapters = Object.keys(book.chapters);
+const firstChapter = chapters[0];
+const firstVerse = book.chapters[firstChapter][0];
+---
+
+<bible-rsvp data-book={JSON.stringify(book)}>
+  <div class="settings">
+    <label>Chapter
+      <select data-chapter>
+        {chapters.map((chapter) => <option value={chapter}>{chapter}</option>)}
+      </select>
+    </label>
+    <label>Starting verse
+      <select data-verse>
+        {book.chapters[firstChapter].map(({ number }) => <option value={number}>{number}</option>)}
+      </select>
+    </label>
+    <label>Speed <span><output data-rate>250</output> WPM</span>
+      <input data-speed type="range" min="100" max="600" step="25" value="250" />
+    </label>
+  </div>
+
+  <div class="display">
+    <p data-reference>{book.name} {firstChapter}:{firstVerse.number}</p>
+    <p data-word aria-hidden="true">{firstVerse.text.split(/\s+/u)[0]}</p>
+  </div>
+
+  <div class="actions">
+    <button data-play type="button">Play</button>
+    <button data-replay type="button">Replay verse</button>
+    <button data-next type="button" hidden>Next chapter</button>
+    <a data-logos href={`https://ref.ly/${book.logos}${firstChapter}.${firstVerse.number}`} target="_blank" rel="noopener">Open current verse in Logos <span aria-hidden="true">↗</span></a>
+  </div>
+
+  <p data-full-verse>{firstVerse.text}</p>
+</bible-rsvp>
+
+<script>
+  interface Verse {
+    number: number;
+    text: string;
+  }
+
+  interface Book {
+    name: string;
+    logos: string;
+    chapters: Record<string, Verse[]>;
+  }
+
+  class BibleRsvp extends HTMLElement {
+    connectedCallback() {
+      const book = JSON.parse(this.dataset.book!) as Book;
+      const chapter = this.querySelector<HTMLSelectElement>('[data-chapter]')!;
+      const startVerse = this.querySelector<HTMLSelectElement>('[data-verse]')!;
+      const speed = this.querySelector<HTMLInputElement>('[data-speed]')!;
+      const rate = this.querySelector<HTMLOutputElement>('[data-rate]')!;
+      const reference = this.querySelector<HTMLElement>('[data-reference]')!;
+      const word = this.querySelector<HTMLElement>('[data-word]')!;
+      const fullVerse = this.querySelector<HTMLElement>('[data-full-verse]')!;
+      const playButton = this.querySelector<HTMLButtonElement>('[data-play]')!;
+      const replayButton = this.querySelector<HTMLButtonElement>('[data-replay]')!;
+      const nextButton = this.querySelector<HTMLButtonElement>('[data-next]')!;
+      const logos = this.querySelector<HTMLAnchorElement>('[data-logos]')!;
+      const listeners = new AbortController();
+      const options = { signal: listeners.signal };
+
+      let words: Array<{ text: string; verse: Verse }> = [];
+      let verseStarts = new Map<number, number>();
+      let position = 0;
+      let playing = false;
+      let finished = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+
+      function render() {
+        const current = words[position];
+        const location = `${book.name} ${chapter.value}:${current.verse.number}`;
+        word.textContent = current.text;
+        if (reference.textContent !== location) {
+          reference.textContent = location;
+          fullVerse.textContent = current.verse.text;
+          logos.href = `https://ref.ly/${book.logos}${chapter.value}.${current.verse.number}`;
+        }
+        fullVerse.hidden = playing;
+        playButton.textContent = playing ? 'Pause' : 'Play';
+        playButton.disabled = finished;
+        nextButton.hidden = !finished || chapter.selectedIndex === chapter.options.length - 1;
+      }
+
+      function pause() {
+        clearTimeout(timer);
+        playing = false;
+        render();
+      }
+
+      function scheduleAdvance() {
+        timer = setTimeout(() => {
+          if (position === words.length - 1) {
+            finished = true;
+            pause();
+            return;
+          }
+
+          position += 1;
+          render();
+          scheduleAdvance();
+        }, 60_000 / speed.valueAsNumber);
+      }
+
+      function play() {
+        playing = true;
+        render();
+        scheduleAdvance();
+      }
+
+      function loadChapter() {
+        clearTimeout(timer);
+        playing = false;
+        finished = false;
+        position = 0;
+        words = [];
+        verseStarts = new Map();
+        const verses = book.chapters[chapter.value];
+        startVerse.replaceChildren(...verses.map((verse) => {
+          verseStarts.set(verse.number, words.length);
+          for (const text of verse.text.trim().split(/\s+/u)) {
+            words.push({ text, verse });
+          }
+          return new Option(String(verse.number), String(verse.number));
+        }));
+        render();
+      }
+
+      chapter.addEventListener('change', loadChapter, options);
+      startVerse.addEventListener('change', () => {
+        finished = false;
+        position = verseStarts.get(Number(startVerse.value))!;
+        pause();
+      }, options);
+      speed.addEventListener('input', () => { rate.value = speed.value; }, options);
+      playButton.addEventListener('click', () => playing ? pause() : play(), options);
+      replayButton.addEventListener('click', () => {
+        clearTimeout(timer);
+        finished = false;
+        position = verseStarts.get(words[position].verse.number)!;
+        play();
+      }, options);
+      nextButton.addEventListener('click', () => {
+        chapter.selectedIndex += 1;
+        loadChapter();
+        playButton.focus();
+      }, options);
+      logos.addEventListener('click', pause, options);
+
+      loadChapter();
+      rate.value = speed.value;
+      this.cleanup = () => {
+        clearTimeout(timer);
+        listeners.abort();
+      };
+    }
+
+    private cleanup?: () => void;
+
+    disconnectedCallback() {
+      this.cleanup?.();
+    }
+  }
+
+  if (!customElements.get('bible-rsvp')) {
+    customElements.define('bible-rsvp', BibleRsvp);
+  }
+</script>
+
+<style>
+  bible-rsvp {
+    display: block;
+    border: 1px solid #68776f;
+    border-radius: 1rem;
+    padding: clamp(1rem, 4vw, 2rem);
+  }
+
+  .settings, .actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.8rem;
+  }
+
+  label { display: grid; gap: 0.25rem; }
+  label:last-child { flex: 1 1 10rem; }
+  label:last-child span { font-variant-numeric: tabular-nums; }
+  input, select, button { font: inherit; }
+
+  button, select {
+    color: inherit;
+    background: transparent;
+    border: 1px solid #68776f;
+    padding: 0.4rem 0.7rem;
+    border-radius: 0.45rem;
+  }
+
+  button:not(:disabled), select { cursor: pointer; }
+  button[data-play]:not(:disabled) { color: white; background: #245543; }
+  a { color: inherit; text-underline-offset: 0.2em; }
+
+  .display {
+    margin: 1.25rem 0;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    block-size: 12rem;
+    padding: 0.75rem;
+    border-radius: 0.65rem;
+    background: color-mix(in srgb, currentColor 7%, transparent);
+    text-align: center;
+  }
+
+  .display p { margin: 0; }
+  [data-reference] { font-variant-numeric: tabular-nums; }
+  [data-word] {
+    align-self: center;
+    overflow-wrap: anywhere;
+    font: 500 clamp(1.75rem, 7vw, 4rem)/1.08 Georgia, serif;
+  }
+  [data-full-verse] { line-height: 1.6; margin-bottom: 0; }
+</style>

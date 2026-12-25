@@ -1,16 +1,35 @@
 ---
+import BibleRsvp from '../components/BibleRsvp.astro';
+import john from '../data/john-web.json';
 ---
 
+<!doctype html>
 <html lang="en">
-	<head>
-		<meta charset="utf-8" />
-		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-		<link rel="icon" href="/favicon.ico" />
-		<meta name="viewport" content="width=device-width" />
-		<meta name="generator" content={Astro.generator} />
-		<title>Astro</title>
-	</head>
-	<body>
-		<h1>Astro</h1>
-	</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bible RSVP Reader</title>
+  </head>
+  <body>
+    <main>
+      <h1>Bible RSVP Reader</h1>
+      <p>Read John one word at a time. Pause to see the full verse.</p>
+      <BibleRsvp book={john} />
+      <footer>Text from the <a href="https://ebible.org/details.php?id=eng-web">World English Bible Classic</a> (public domain).</footer>
+    </main>
+  </body>
 </html>
+
+<style>
+  :global(html) { color-scheme: light dark; }
+  body {
+    margin: 0;
+    background: light-dark(#f8f7f2, #16201d);
+    color: light-dark(#162520, #e7efe9);
+    font: 1rem/1.5 system-ui, sans-serif;
+  }
+  main { max-width: 44rem; margin: 0 auto; padding: clamp(1rem, 6vw, 4rem); }
+  h1 { margin: 0; font: 500 clamp(2rem, 6vw, 3rem)/1.15 Georgia, serif; }
+  footer { margin-top: 1.25rem; font-size: 0.875rem; }
+  a { color: inherit; }
+</style>
