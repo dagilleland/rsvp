@@ -17,6 +17,9 @@ const { book } = Astro.props;
 const files = import.meta.glob<string>('../data/*-web.json', {
   eager: true, query: '?url', import: 'default',
 });
+const bookData = import.meta.glob<Props['book']>('../data/*-web.json', {
+  eager: true, import: 'default',
+});
 const bookNames = [
   'Genesis', 'Exodus', 'Leviticus', 'Numbers', 'Deuteronomy', 'Joshua', 'Judges',
   'Ruth', '1 Samuel', '2 Samuel', '1 Kings', '2 Kings', '1 Chronicles', '2 Chronicles',
@@ -101,6 +104,7 @@ const firstVerse = book.chapters[firstChapter][0];
     <div class="settings-body">
       <nav aria-label="Settings sections">
         <button type="button" data-section="general" aria-current="true">General</button>
+        <button type="button" data-section="stats">Stats</button>
         <button type="button" data-section="shortcuts">Keyboard shortcuts</button>
         <button type="button" data-section="rsvp">What is RSVP?</button>
         <button type="button" data-section="about">About</button>
@@ -108,7 +112,41 @@ const firstVerse = book.chapters[firstChapter][0];
       <div aria-live="polite">
         <section data-panel="general">
           <h3>General</h3>
-          <p>No additional settings are available yet.</p>
+          <label class="general-setting">
+            <input type="checkbox" role="switch" data-auto-continue />
+            Automatically continue playback into the next chapter or book
+          </label>
+          <label class="general-setting">
+            <input type="checkbox" role="switch" data-kiosk />
+            Kiosk mode
+          </label>
+          <p>Hide controls during playback. Move the mouse for 1.5 seconds, tap the reader, or press Tab to show them. They hide again after 4 seconds of inactivity.</p>
+        </section>
+        <section data-panel="stats" hidden>
+          <h3>Reading stats</h3>
+          <p data-stats-summary></p>
+          <div class="legend">
+            <span><i></i>Unread</span>
+            <span><i data-state="partial"></i>Partial</span>
+            <span><i data-state="complete"></i>Complete</span>
+          </div>
+          <div class="book-stats">
+            {bookNames.map(name => {
+              const id = name.toLowerCase().replaceAll(' ', '-');
+              const count = Object.keys(bookData[`../data/${id}-web.json`].chapters).length;
+              return (
+                <button type="button" data-stats-book={id} data-count={count}>
+                  <i></i><span>{name}</span><small></small>
+                </button>
+              );
+            })}
+          </div>
+          <div data-chapter-stats hidden>
+            <button type="button" data-all-books>← All books</button>
+            <h4></h4>
+            <ol></ol>
+          </div>
+          <small>A chapter counts once every word has played. Progress is saved in this browser.</small>
         </section>
         <section data-panel="shortcuts" hidden>
           <h3>Keyboard shortcuts</h3>
@@ -176,6 +214,8 @@ const firstVerse = book.chapters[firstChapter][0];
       const logos = this.querySelector<HTMLAnchorElement>('[data-logos]')!;
       const logosWeb = this.querySelector<HTMLAnchorElement>('[data-logos-web]')!;
       const useWeb = this.querySelector<HTMLInputElement>('[data-use-web]')!;
+      const autoContinue = this.querySelector<HTMLInputElement>('[data-auto-continue]')!;
+      const autoContinueKey = 'bible-rsvp.autoContinue';
       const preferenceKey = 'bible-rsvp.logosTarget';
       const listeners = new AbortController();
       const options = { signal: listeners.signal };
@@ -186,6 +226,46 @@ const firstVerse = book.chapters[firstChapter][0];
       let verseStarts = new Map<number, number>();
       let position = 0;
       let playing = false;
+      const reader = this;
+      const kiosk = this.querySelector<HTMLInputElement>('[data-kiosk]')!;
+      const controlGroups = this.querySelectorAll<HTMLElement>('.settings, .actions, .logos');
+      let kioskActive = false;
+      let movementStart: number | undefined;
+      let lastMovement = 0;
+      let hideTimer: ReturnType<typeof setTimeout> | undefined;
+
+      function setControlsHidden(hidden: boolean) {
+        clearTimeout(hideTimer);
+        movementStart = undefined;
+        if (hidden && Array.from(controlGroups).some(group => group.contains(document.activeElement))) {
+          reader.focus({ preventScroll: true });
+        }
+        for (const group of controlGroups) group.inert = hidden;
+        reader.toggleAttribute('data-controls-hidden', hidden);
+      }
+
+      function revealControls() {
+        if (!kioskActive) return;
+        if (reader.hasAttribute('data-controls-hidden')) setControlsHidden(false);
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => setControlsHidden(true), 4000);
+      }
+
+      window.addEventListener('mousemove', () => {
+        if (!kioskActive) return;
+        if (!reader.hasAttribute('data-controls-hidden')) return revealControls();
+        const now = performance.now();
+        // Ignore isolated movements and restart after a break in the gesture.
+        if (movementStart === undefined || now - lastMovement > 250) movementStart = now;
+        lastMovement = now;
+        if (now - movementStart >= 1500) revealControls();
+      }, options);
+      this.addEventListener('pointerdown', (event) => {
+        if (event.pointerType !== 'mouse') revealControls();
+      }, options);
+      this.addEventListener('keydown', (event) => {
+        if (event.key === 'Tab' || !reader.hasAttribute('data-controls-hidden')) revealControls();
+      }, options);
       let finished = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -197,6 +277,10 @@ const firstVerse = book.chapters[firstChapter][0];
       }
 
       function render() {
+        if (kioskActive !== (playing && kiosk.checked)) {
+          kioskActive = playing && kiosk.checked;
+          setControlsHidden(kioskActive);
+        }
         const current = words[position];
         const location = `${book.name} ${chapter.value}:${current.verse.number}`;
         word.textContent = current.text;
@@ -237,9 +321,11 @@ const firstVerse = book.chapters[firstChapter][0];
 
       function scheduleAdvance() {
         timer = setTimeout(() => {
+          recordWord();
           if (position === words.length - 1) {
             finished = true;
             pause();
+            if (autoContinue.checked) void startPlayback();
             return;
           }
 
@@ -268,6 +354,32 @@ const firstVerse = book.chapters[firstChapter][0];
         } catch {
           // Reading still works when storage is unavailable.
         }
+      }
+
+      // One flag per word lets separate sessions fill gaps without double-counting replays.
+      const statsPrefix = 'bible-rsvp.read.';
+      const progress = new Map<string, string>();
+      try {
+        for (const key of Object.keys(localStorage)) {
+          if (key.startsWith(statsPrefix)) {
+            const value = localStorage.getItem(key);
+            if (value === 'complete' || (value && /^[01]+$/.test(value))) progress.set(key, value);
+          }
+        }
+      } catch {
+        // Track this session in memory if storage is unavailable.
+      }
+
+      function recordWord() {
+        const key = statsPrefix + book.id + '.' + chapter.value;
+        const previous = progress.get(key);
+        if (previous === 'complete') return;
+        const flags = previous?.length === words.length ? previous : '0'.repeat(words.length);
+        if (flags[position] === '1') return;
+        const updated = flags.slice(0, position) + '1' + flags.slice(position + 1);
+        const value = updated.includes('0') ? updated : 'complete';
+        progress.set(key, value);
+        saveSetting(key, value);
       }
 
       function savePassage() {
@@ -306,7 +418,7 @@ const firstVerse = book.chapters[firstChapter][0];
       }
 
       async function loadBook(savedChapter?: string, savedVerse?: string, wordIndex = 0) {
-        pause();
+        if (playing) pause();
         const selected = bookSelect.selectedOptions[0];
         status.textContent = `Loading ${selected.text}…`;
         status.hidden = false;
@@ -366,15 +478,22 @@ const firstVerse = book.chapters[firstChapter][0];
         rate.value = speed.value;
         saveSetting(speedKey, speed.value);
       }, options);
-      async function togglePlayback() {
-        if (playing) return pause();
+      function togglePlayback() {
+        if (playing) pause();
+        else void startPlayback();
+      }
+
+      async function startPlayback() {
         if (finished) {
           const next = nextPassage();
           if (!next) return;
           if (next.newBook) {
+            const restoreFocus = document.activeElement === playButton;
             bookSelect.selectedIndex += 1;
             const loaded = await loadBook();
-            playButton.focus({ preventScroll: true });
+            if (restoreFocus && document.activeElement === document.body) {
+              playButton.focus({ preventScroll: true });
+            }
             if (!loaded || dialog.open) return;
           } else {
             moveChapter(1);
@@ -412,8 +531,70 @@ const firstVerse = book.chapters[firstChapter][0];
       const settingsButton = this.querySelector<HTMLButtonElement>('[data-settings]')!;
       const sections = dialog.querySelectorAll<HTMLButtonElement>('[data-section]');
       const panels = dialog.querySelectorAll<HTMLElement>('[data-panel]');
+      const bookList = dialog.querySelector<HTMLElement>('.book-stats')!;
+      const bookButtons = bookList.querySelectorAll<HTMLButtonElement>('[data-stats-book]');
+      const chapterStats = dialog.querySelector<HTMLElement>('[data-chapter-stats]')!;
+      const back = chapterStats.querySelector('button')!;
+      let selectedBook: HTMLButtonElement | undefined;
+
+      function chapterStates(button: HTMLButtonElement) {
+        return Array.from({ length: Number(button.dataset.count) }, (_, index) => {
+          const value = progress.get(statsPrefix + button.dataset.statsBook + '.' + (index + 1));
+          return value === 'complete' ? 'complete' : value ? 'partial' : 'unread';
+        });
+      }
+
+      function refreshStats() {
+        let booksRead = 0;
+        let chaptersRead = 0;
+        let total = 0;
+        for (const button of bookButtons) {
+          const states = chapterStates(button);
+          const count = states.filter(state => state === 'complete').length;
+          const complete = count === states.length;
+          const state = complete ? 'complete' : states.includes('partial') || count ? 'partial' : 'unread';
+          if (complete) booksRead++;
+          chaptersRead += count;
+          total += states.length;
+          button.querySelector('i')!.dataset.state = state;
+          button.querySelector('small')!.textContent = `${count}/${states.length}`;
+          button.setAttribute('aria-label', `${button.querySelector('span')!.textContent}, ${state}, ${count} of ${states.length} chapters complete`);
+        }
+        dialog.querySelector('[data-stats-summary]')!.textContent =
+          `${booksRead} of ${bookButtons.length} books · ${chaptersRead} of ${total} chapters complete`;
+        if (selectedBook) showChapters(selectedBook);
+      }
+
+      function showChapters(button: HTMLButtonElement) {
+        selectedBook = button;
+        bookList.hidden = true;
+        chapterStats.hidden = false;
+        chapterStats.querySelector('h4')!.textContent = button.querySelector('span')!.textContent;
+        chapterStats.querySelector('ol')!.replaceChildren(...chapterStates(button).map((state, index) => {
+          const item = document.createElement('li');
+          const circle = document.createElement('i');
+          circle.dataset.state = state;
+          item.append(circle, String(index + 1));
+          item.title = `Chapter ${index + 1}, ${state}`;
+          item.setAttribute('aria-label', item.title);
+          return item;
+        }));
+      }
+      for (const button of bookButtons) {
+        button.addEventListener('click', () => {
+          showChapters(button);
+          back.focus();
+        }, options);
+      }
+      back.addEventListener('click', () => {
+        chapterStats.hidden = true;
+        bookList.hidden = false;
+        selectedBook?.focus();
+        selectedBook = undefined;
+      }, options);
       function openSettings() {
         if (playing) pause();
+        refreshStats();
         dialog.showModal();
       }
       function selectSection(name: string) {
@@ -485,6 +666,17 @@ const firstVerse = book.chapters[firstChapter][0];
         savePassage();
         play();
       }, options);
+      function bindPreference(input: HTMLInputElement, key: string) {
+        try {
+          input.checked = localStorage.getItem(key) === 'true';
+        } catch {
+          input.checked = false;
+        }
+        input.addEventListener('change', () => saveSetting(key, String(input.checked)), options);
+      }
+      bindPreference(autoContinue, autoContinueKey);
+      bindPreference(kiosk, 'bible-rsvp.kiosk');
+
       function updateLogosTarget() {
         logos.hidden = useWeb.checked;
         logosWeb.hidden = !useWeb.checked;
@@ -523,6 +715,7 @@ const firstVerse = book.chapters[firstChapter][0];
       rate.value = speed.value;
       this.focus({ preventScroll: true });
       this.cleanup = () => {
+        setControlsHidden(false);
         clearTimeout(timer);
         listeners.abort();
       };
@@ -561,8 +754,18 @@ const firstVerse = book.chapters[firstChapter][0];
 
   label { display: grid; gap: 0.25rem; }
   .logos { margin-top: 1rem; }
-  .logos label { display: flex; align-items: center; gap: 0.5rem; cursor: pointer; }
-  [data-use-web] {
+  .logos label, .general-setting { display: flex; align-items: center; gap: 0.5rem; cursor: pointer; }
+  .general-setting { margin-top: 1rem; align-items: flex-start; }
+  .general-setting + p { font-size: 0.9rem; margin-top: 0.4rem; }
+  /* Mobile uses display: contents on the settings and Logos rows. */
+  @media (prefers-reduced-motion: no-preference) {
+    .settings > label, .actions, .logos > * { transition: opacity 300ms ease; }
+  }
+  bible-rsvp[data-controls-hidden] :is(.settings > label, .actions, .logos > *) {
+    opacity: 0;
+  }
+  [role="switch"] {
+    flex-shrink: 0;
     appearance: none;
     margin: 0;
     width: 2.5rem;
@@ -571,7 +774,7 @@ const firstVerse = book.chapters[firstChapter][0];
     background: #68776f;
     cursor: pointer;
   }
-  [data-use-web]::before {
+  [role="switch"]::before {
     content: '';
     display: block;
     width: 1rem;
@@ -579,10 +782,10 @@ const firstVerse = book.chapters[firstChapter][0];
     border-radius: 50%;
     background: white;
   }
-  [data-use-web]:checked { background: #245543; }
-  [data-use-web]:checked::before { margin-left: auto; }
+  [role="switch"]:checked { background: #245543; }
+  [role="switch"]:checked::before { margin-left: auto; }
   @media (forced-colors: active) {
-    [data-use-web] { appearance: auto; }
+    [role="switch"] { appearance: auto; }
   }
   label:last-child { flex: 1 1 10rem; }
   label:last-child span { font-variant-numeric: tabular-nums; }
@@ -636,6 +839,48 @@ const firstVerse = book.chapters[firstChapter][0];
   nav button { width: 100%; text-align: left; border: 0; padding: 0.6rem; }
   nav button[aria-current="true"] { color: white; background: #245543; }
   section { padding: clamp(0.8rem, 4vw, 1.5rem); }
+  [data-stats-summary] { margin: 0.4rem 0; }
+  .legend, .legend span, .book-stats button, [data-chapter-stats] :global(li) {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .legend { flex-wrap: wrap; font-size: 0.85rem; margin-bottom: 0.75rem; }
+  [data-panel="stats"] :global(i) {
+    flex: none;
+    width: 0.85rem;
+    height: 0.85rem;
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+    color: light-dark(#245543, #92d6b9);
+  }
+  [data-panel="stats"] :global(i[data-state="partial"]) {
+    background: linear-gradient(to right, currentColor 50%, transparent 50%);
+  }
+  [data-panel="stats"] :global(i[data-state="complete"]) { background: currentColor; }
+  .book-stats, [data-chapter-stats] ol {
+    max-height: min(42dvh, 22rem);
+    overflow-y: auto;
+    margin: 0 0 0.75rem;
+    padding: 0;
+    border-block: 1px solid #68776f;
+  }
+  .book-stats button {
+    width: 100%;
+    border: none;
+    text-align: left;
+    padding: 0.6rem 0.25rem;
+    outline-offset: -2px;
+  }
+  .book-stats button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+  .book-stats small { margin-left: auto; font-variant-numeric: tabular-nums; }
+  [data-chapter-stats] h4 { margin: 0.75rem 0 0.4rem; }
+  [data-chapter-stats] ol {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(4rem, 1fr));
+    gap: 0.75rem 0.25rem;
+    padding-block: 0.75rem;
+  }
   .shortcuts {
     display: grid;
     grid-template-columns: max-content 1fr;
