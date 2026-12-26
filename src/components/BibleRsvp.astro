@@ -423,12 +423,12 @@ const firstVerse = book.chapters[firstChapter][0];
         status.textContent = `Loading ${selected.text}…`;
         status.hidden = false;
         const controls = [bookSelect, chapter, startVerse, playButton, replayButton,
-          previousVerse, nextVerse];
+          previousVerse, nextVerse, settingsButton];
         for (const control of controls) control.disabled = true;
         fullVerse.inert = true;
         try {
-          let nextBook = initialBook;
-          if (selected.value !== initialBook.id) {
+          let nextBook = selected.value === book.id ? book : initialBook;
+          if (selected.value !== nextBook.id) {
             const response = await fetch(selected.dataset.url!, options);
             if (!response.ok) throw new Error(response.statusText);
             nextBook = await response.json();
@@ -572,14 +572,27 @@ const firstVerse = book.chapters[firstChapter][0];
         chapterStats.querySelector('h4')!.textContent = button.querySelector('span')!.textContent;
         chapterStats.querySelector('ol')!.replaceChildren(...chapterStates(button).map((state, index) => {
           const item = document.createElement('li');
+          const jump = document.createElement('button');
+          jump.type = 'button';
+          jump.dataset.chapterNumber = String(index + 1);
           const circle = document.createElement('i');
           circle.dataset.state = state;
-          item.append(circle, String(index + 1));
-          item.title = `Chapter ${index + 1}, ${state}`;
-          item.setAttribute('aria-label', item.title);
+          jump.append(circle, String(index + 1));
+          jump.title = `Open chapter ${index + 1}, ${state}`;
+          jump.setAttribute('aria-label', jump.title);
+          item.append(jump);
           return item;
         }));
       }
+      chapterStats.addEventListener('click', (event) => {
+        if (!(event.target instanceof Element) || !selectedBook) return;
+        const number = event.target.closest<HTMLButtonElement>('[data-chapter-number]')?.dataset.chapterNumber;
+        if (!number) return;
+        dialog.close();
+        reader.focus({ preventScroll: true });
+        bookSelect.value = selectedBook.dataset.statsBook!;
+        void loadBook(number);
+      }, options);
       for (const button of bookButtons) {
         button.addEventListener('click', () => {
           showChapters(button);
@@ -840,7 +853,7 @@ const firstVerse = book.chapters[firstChapter][0];
   nav button[aria-current="true"] { color: white; background: #245543; }
   section { padding: clamp(0.8rem, 4vw, 1.5rem); }
   [data-stats-summary] { margin: 0.4rem 0; }
-  .legend, .legend span, .book-stats button, [data-chapter-stats] :global(li) {
+  .legend, .legend span, .book-stats button, [data-chapter-stats] :global(li button) {
     display: flex;
     align-items: center;
     gap: 0.45rem;
@@ -875,6 +888,21 @@ const firstVerse = book.chapters[firstChapter][0];
   .book-stats button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
   .book-stats small { margin-left: auto; font-variant-numeric: tabular-nums; }
   [data-chapter-stats] h4 { margin: 0.75rem 0 0.4rem; }
+  [data-chapter-stats] :global(li button) {
+    width: 100%;
+    min-height: 2.75rem;
+    justify-content: center;
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 1px solid #68776f;
+    border-radius: 0.45rem;
+    cursor: pointer;
+    outline-offset: -2px;
+  }
+  [data-chapter-stats] :global(li button:hover) {
+    background: color-mix(in srgb, currentColor 9%, transparent);
+  }
   [data-chapter-stats] ol {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(4rem, 1fr));
