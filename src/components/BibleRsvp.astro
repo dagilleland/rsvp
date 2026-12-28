@@ -553,6 +553,11 @@ const firstVerse = book.chapters[firstChapter][0];
       let bookFilter = '';
       let chapterFilter = '';
 
+      dialog.addEventListener('close', () => {
+        bookFilter = '';
+        chapterFilter = '';
+      }, options);
+
       function applyStatsFilter() {
         const filter = selectedBook ? chapterFilter : bookFilter;
         for (const button of filters) {
