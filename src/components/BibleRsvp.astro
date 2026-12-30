@@ -229,6 +229,7 @@ const firstVerse = book.chapters[firstChapter][0];
       let verseStarts = new Map<number, number>();
       let position = 0;
       let playing = false;
+      let swipeStart: Touch | undefined;
       const reader = this;
       const kiosk = this.querySelector<HTMLInputElement>('[data-kiosk]')!;
       const controlGroups = this.querySelectorAll<HTMLElement>('.settings, .actions, .logos');
@@ -310,6 +311,7 @@ const firstVerse = book.chapters[firstChapter][0];
           logosWeb.href = `https://ref.ly/${passage}`;
         }
         const next = finished ? nextPassage() : undefined;
+        fullVerse.toggleAttribute('data-paused', !playing);
         playButton.textContent = finished ? (next?.label ?? 'End of Bible') : playing ? 'Pause' : 'Play';
         playButton.disabled = finished && !next;
         previousVerse.disabled = startVerse.selectedIndex === 0;
@@ -343,6 +345,7 @@ const firstVerse = book.chapters[firstChapter][0];
       }
 
       function play() {
+        swipeStart = undefined;
         playing = true;
         render();
         scheduleAdvance();
@@ -522,6 +525,27 @@ const firstVerse = book.chapters[firstChapter][0];
           seekWord(Number(event.target.dataset.position));
         }
       }, options);
+      fullVerse.addEventListener('touchstart', (event) => {
+        swipeStart = !playing && event.touches.length === 1 ? event.changedTouches[0] : undefined;
+      }, { ...options, passive: true });
+      fullVerse.addEventListener('touchcancel', () => {
+        swipeStart = undefined;
+      }, options);
+      fullVerse.addEventListener('touchend', (event) => {
+        const start = swipeStart;
+        swipeStart = undefined;
+        const end = event.changedTouches[0];
+        if (playing || bookSelect.disabled || !start || end?.identifier !== start.identifier || event.touches.length) return;
+
+        const horizontal = end.clientX - start.clientX;
+        const vertical = end.clientY - start.clientY;
+        if (Math.abs(horizontal) < 48 || Math.abs(horizontal) <= Math.abs(vertical)) return;
+
+        // Suppress the word button's tap after a swipe, including at chapter boundaries.
+        event.preventDefault();
+        const button = horizontal > 0 ? previousVerse : nextVerse;
+        button.click();
+      }, { ...options, passive: false });
       function moveChapter(direction: -1 | 1) {
         const index = chapter.selectedIndex + direction;
         if (index < 0 || index >= chapter.options.length) return;
@@ -1033,6 +1057,7 @@ const firstVerse = book.chapters[firstChapter][0];
     font: 500 clamp(1.75rem, 7vw, 4rem)/1.08 Georgia, serif;
   }
   [data-full-verse] { line-height: 1.6; margin-bottom: 0; }
+  [data-full-verse][data-paused] { touch-action: pan-y pinch-zoom; }
   @media (max-width: 48rem), (pointer: coarse) and (max-height: 32rem) {
     .logos label, .logos a, [data-previous-verse], [data-next-verse] {
       display: none;
